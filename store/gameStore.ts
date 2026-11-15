@@ -7326,6 +7326,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
         const edCandidates = state.extraDeck.filter(id => {
             const c = state.cards[id];
             const effLv = getEffLevel(id);
+            if (c.cardId === 'c035') {
+                return false;
+            }
             if (c.cardId === 'c032' && state.turnEffectUsage['c032_cannot_summon']) {
                 return false;
             }
