@@ -5990,12 +5990,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
         useGameStore.setState({ isHistoryBatching: true }); // Start batching for Synchro selection
         const store = get();
         const card = store.cards[extraDeckCardId];
-        const level = card.level || 0;
+        const level = card.level ?? CARD_DATABASE[card.cardId]?.level ?? 0;
 
         // Helper for Effective Level
         const getEffLevel = (cId: string) => {
             const mod = store.cardPropertyModifiers[cId]?.level;
-            return mod !== undefined ? mod : (store.cards[cId].level || 0);
+            return mod !== undefined ? mod : (store.cards[cId].level ?? CARD_DATABASE[store.cards[cId].cardId]?.level ?? 0);
         };
 
         store.startTargeting(
@@ -6007,7 +6007,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
                 if (!c.subType?.includes('TUNER')) return false;
 
                 // c035 Tuner Requirement: "DD" Tuner
-                if (extraDeckCardId === 'c035' && !isDDArchetype(c)) return false;
+                if (card.cardId === 'c035' && !isDDArchetype(c)) return false;
 
                 return true;
             },
@@ -6031,10 +6031,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
                             if (tunerLv + currentNonTunerLvSum + nonTunerLv > level) return false;
 
                             // c035 Requirement: "DDD" non-Tuner
-                            if (extraDeckCardId === 'c035' && !(c.name.includes('DDD') || c.nameJa?.includes('DDD') || c.nameJa?.includes('ＤＤＤ'))) return false;
+                            if (card.cardId === 'c035' && !(c.name.includes('DDD') || c.nameJa?.includes('DDD') || c.nameJa?.includes('ＤＤＤ'))) return false;
 
                             // c020 (Siegfried) Requirement: "DD" non-Tuner (c041 Alexander has no non-Tuner archetype restrictions)
-                            if (extraDeckCardId === 'c020' && !isDDArchetype(c)) return false;
+                            if (card.cardId === 'c020' && !isDDArchetype(c)) return false;
 
                             return true;
                         },

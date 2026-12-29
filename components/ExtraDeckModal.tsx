@@ -4,6 +4,7 @@ import { useGameStore, isDDArchetype } from '@/store/gameStore';
 import { Card } from '@/components/Card';
 import { Card as CardType } from '@/types';
 import { formatLog, getCardName } from '@/data/locales';
+import { CARD_DATABASE } from '@/data/cards';
 
 interface ExtraDeckModalProps {
     isOpen: boolean;
@@ -34,7 +35,7 @@ export function ExtraDeckModal({ isOpen, onClose }: ExtraDeckModalProps) {
         const { cardPropertyModifiers } = useGameStore.getState();
         const getLevel = (c: CardType) => {
             const mod = cardPropertyModifiers[c.id]?.level;
-            return mod !== undefined ? mod : (c.level || 0);
+            return mod !== undefined ? mod : (c.level ?? CARD_DATABASE[c.cardId]?.level ?? 0);
         };
 
         // ... (Fusion, Synchro, Xyz logic remains same or simplified if needed)
@@ -53,7 +54,7 @@ export function ExtraDeckModal({ isOpen, onClose }: ExtraDeckModalProps) {
             if (card.faceUp) return false; // Hybrid P-Monster Face-Up in EX: Only P-Summonable
             const monsterIds = [...monsterZones, ...useGameStore.getState().extraMonsterZones].filter((id): id is string => id !== null);
             const monsters = monsterIds.map(id => cards[id]);
-            const targetLevel = card.level || 0;
+            const targetLevel = card.level ?? CARD_DATABASE[card.cardId]?.level ?? 0;
 
             const tuners = monsters.filter(m => {
                 if (m.subType?.includes('XYZ') || m.subType?.includes('LINK')) return false;
