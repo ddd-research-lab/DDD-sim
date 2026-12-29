@@ -229,8 +229,8 @@ export function SearchModal() {
                 )}
             </div>
 
-            <button onClick={cancelSearch} style={{ marginTop: '20px', padding: '8px 24px', cursor: 'pointer', background: '#d32f2f', color: 'white', border: 'none', borderRadius: '6px', fontSize: '15px', fontWeight: 'bold', boxShadow: '0 4px 6px rgba(0,0,0,0.2)' }}>
-                {formatLog('ui_cancel')}
+            <button onClick={cancelSearch} style={{ marginTop: '20px', padding: '8px 24px', cursor: 'pointer', background: searchState.cancelLabel ? '#10b981' : '#d32f2f', color: 'white', border: 'none', borderRadius: '6px', fontSize: '15px', fontWeight: 'bold', boxShadow: '0 4px 6px rgba(0,0,0,0.2)' }}>
+                {searchState.cancelLabel || formatLog('ui_cancel')}
             </button>
         </div>
     );

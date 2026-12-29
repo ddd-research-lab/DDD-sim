@@ -2658,6 +2658,24 @@ export const EFFECT_LOGIC: { [cardId: string]: (store: any, selfId: string, from
                 return;
             }
 
+            const preMonsters = [...store.monsterZones, ...store.extraMonsterZones].filter((id: string | null) => id !== null) as string[];
+            const preDddCount = preMonsters.filter((id: string) => {
+                const c = store.cards[id];
+                return c && (c.name.includes('DDD') || !!c.nameJa?.includes('DDD'));
+            }).length;
+            const preEmptySTZones = store.spellTrapZones.filter((v: string | null) => v === null).length;
+            const preCandidates = [...store.graveyard, ...store.banished].filter((id: string) => {
+                const c = store.cards[id];
+                return c && (c.name.includes('Dark Contract') || !!c.nameJa?.includes('契約書'));
+            });
+
+            if (preDddCount === 0 || preEmptySTZones === 0 || preCandidates.length === 0) {
+                if (!fromLocation) {
+                    store.addLog(formatLog('log_error_condition'));
+                }
+                return;
+            }
+
             store.startEffectSelection(
                 formatLog('prompt_alfred_recover_contract'),
                 [{ label: formatLog('ui_yes'), value: 'yes' }, { label: formatLog('ui_no'), value: 'no' }],
@@ -2669,7 +2687,7 @@ export const EFFECT_LOGIC: { [cardId: string]: (store: any, selfId: string, from
                         const dddCount = monsters
                             .filter((id: string) => {
                                 const c = s.cards[id];
-                                return (c.name.includes('DDD') || (c.nameJa && c.nameJa.includes('DDD')));
+                                return c && (c.name.includes('DDD') || (c.nameJa && c.nameJa.includes('DDD')));
                             })
                             .length;
 
@@ -2709,6 +2727,12 @@ export const EFFECT_LOGIC: { [cardId: string]: (store: any, selfId: string, from
                                 return;
                             }
 
+                            const maxSelectable = Math.min(dddCount, selectedCards.length + Math.min(remainingCount, emptySTZones.length, candidates.length));
+                            const stepPrompt = currentStore.language === 'ja'
+                                ? `置く「契約書」を選択（${selectedCards.length + 1}/${maxSelectable}枚目）`
+                                : `Select "Dark Contract" to place (${selectedCards.length + 1}/${maxSelectable})`;
+                            const cancelLabel = selectedCards.length > 0 ? formatLog('ui_done') : undefined;
+
                             currentStore.startSearch(
                                 (c: any) => candidates.includes(c.id),
                                 (targetId: string) => {
@@ -2716,7 +2740,7 @@ export const EFFECT_LOGIC: { [cardId: string]: (store: any, selfId: string, from
                                     const stZones = stState.spellTrapZones.map((v, i) => v === null ? i : -1).filter(i => i !== -1);
 
                                     stState.startZoneSelection(
-                                        formatLog('prompt_select_zone'),
+                                        formatLog('prompt_select_zone_for_card', { card: getCardName(stState.cards[targetId], stState.language) }),
                                         (t: string, i: number) => t === 'SPELL_TRAP_ZONE' && stZones.includes(i),
                                         (t: ZoneType, i: number) => {
                                             const finalState = useGameStore.getState();
@@ -2727,9 +2751,10 @@ export const EFFECT_LOGIC: { [cardId: string]: (store: any, selfId: string, from
                                         () => finishAlfredEffect(selectedCards)
                                     );
                                 },
-                                formatLog('prompt_select_card'),
+                                stepPrompt,
                                 candidates,
-                                () => finishAlfredEffect(selectedCards)
+                                () => finishAlfredEffect(selectedCards),
+                                cancelLabel
                             );
                         };
 
@@ -3476,6 +3501,7 @@ interface GameStore extends GameState {
         filter: ((card: Card) => boolean) | null;
         onSelect: ((cardId: string) => void) | null;
         onCancel?: (() => void) | null;
+        cancelLabel?: string;
         prompt?: string;
         source?: string[];
     };
@@ -3533,7 +3559,7 @@ interface GameStore extends GameState {
     changeLP: (amount: number) => void;
     addLog: (message: string) => void;
     setDragState: (isDragging: boolean, id: string | null) => void;
-    startSearch: (filter: (card: Card) => boolean, onSelect: (cardId: string) => void, prompt?: string, sourceList?: string[], onCancel?: () => void) => void;
+    startSearch: (filter: (card: Card) => boolean, onSelect: (cardId: string) => void, prompt?: string, sourceList?: string[], onCancel?: () => void, cancelLabel?: string) => void;
     resolveSearch: (cardId: string) => void;
     cancelSearch: () => void;
     cancelTargeting: () => void;
@@ -5604,7 +5630,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     setDragState: (isDragging, id) => set({ isDragging, activeDragId: id }),
 
-    startSearch: (filter, onSelect, prompt, sourceList, onCancel) => {
+    startSearch: (filter, onSelect, prompt, sourceList, onCancel, cancelLabel) => {
         set({ isEffectActivated: true });
 
         const execute = () => {
@@ -5613,11 +5639,12 @@ export const useGameStore = create<GameStore>((set, get) => ({
                     isOpen: true,
                     filter: filter,
                     onSelect: (id) => {
-                        useGameStore.setState({ searchState: { isOpen: false, filter: null, onSelect: null, onCancel: null, prompt: undefined, source: undefined } });
+                        useGameStore.setState({ searchState: { isOpen: false, filter: null, onSelect: null, onCancel: null, cancelLabel: undefined, prompt: undefined, source: undefined } });
                         onSelect(id);
                         get().processUiQueue();
                     },
                     onCancel: onCancel || null,
+                    cancelLabel: cancelLabel,
                     prompt: prompt || formatLog('ui_search_deck'),
                     source: sourceList
                 }
@@ -5644,7 +5671,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
     cancelSearch: () => {
         const onCancel = get().searchState.onCancel;
         get().clearSelectedCards();
-        set({ searchState: { isOpen: false, filter: null, onSelect: null, onCancel: null, prompt: undefined, source: undefined } });
+        set({ searchState: { isOpen: false, filter: null, onSelect: null, onCancel: null, cancelLabel: undefined, prompt: undefined, source: undefined } });
         if (onCancel) onCancel();
         get().processUiQueue();
     },

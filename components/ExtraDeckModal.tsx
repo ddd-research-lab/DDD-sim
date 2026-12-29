@@ -613,10 +613,6 @@ export function ExtraDeckModal({ isOpen, onClose }: ExtraDeckModalProps) {
     const finishArcCrisisSummon = (arcCrisisId: string, materialIds: string[]) => {
         const store = useGameStore.getState();
 
-        // Check for Alfred (c027) in the materials for its banish trigger
-        const hasAlfred = materialIds.some(id => store.cards[id].cardId === 'c027');
-        const alfredId = materialIds.find(id => store.cards[id].cardId === 'c027');
-
         // Zone selection for Arc Crisis
         const emptyMZ = store.monsterZones.map((v, i) => v === null ? i : -1).filter(i => i !== -1);
         const emptyEMZ = store.extraMonsterZones.map((v, i) => v === null ? i : -1).filter(i => i !== -1);
@@ -687,145 +683,28 @@ export function ExtraDeckModal({ isOpen, onClose }: ExtraDeckModalProps) {
             (type, index) => {
                 const finalStore = useGameStore.getState();
 
-                // Set material move flag
-                useGameStore.setState({ isMaterialMove: true });
+                // Batch banish + summon so triggers (e.g. Alfred c027) run once AFTER Arc Crisis hits the field
+                useGameStore.setState({ isBatching: true, isHistoryBatching: true, isMaterialMove: true });
+                try {
+                    // Banish all materials
+                    materialIds.forEach(id => {
+                        finalStore.moveCard(id, 'BANISHED', 0, undefined, true, false, undefined, true, true);
+                    });
 
-                // Banish all materials
-                materialIds.forEach(id => {
-                    finalStore.moveCard(id, 'BANISHED', 0, undefined, true, false, undefined, true);
-                });
+                    // Reset material move flag
+                    useGameStore.setState({ isMaterialMove: false });
 
-                // Reset material move flag
-                useGameStore.setState({ isMaterialMove: false });
+                    // Summon Arc Crisis
+                    const materialNames = materialIds.map(id => getCardName(store.cards[id], store.language)).join('＋');
+                    finalStore.moveCard(arcCrisisId, type, index, undefined, false, true, `mats:${materialNames}`, false, true);
 
-                // Summon Arc Crisis
-                const materialNames = materialIds.map(id => getCardName(store.cards[id], store.language)).join('＋');
-                finalStore.moveCard(arcCrisisId, type, index, undefined, false, true, `mats:${materialNames}`);
-
-
-                finalStore.clearSelectedCards();
-
-                // Trigger Alfred's effect if banished
-                if (hasAlfred && alfredId) {
-                    setTimeout(() => {
-                        const s = useGameStore.getState();
-                        if (s.banished.includes(alfredId)) {
-                            // Trigger Alfred's banish effect
-                            const EFFECT_LOGIC = (s as any).EFFECT_LOGIC || {};
-                            if (typeof EFFECT_LOGIC['c027_banished'] === 'function') {
-                                EFFECT_LOGIC['c027_banished'](s, alfredId);
-                            } else {
-                                // Inline implementation
-                                triggerAlfredBanishEffect(alfredId);
-                            }
-                        }
-                    }, 300);
-                }
-            }
-        );
-    };
-
-    const triggerAlfredBanishEffect = (alfredId: string) => {
-        const store = useGameStore.getState();
-        // Alfred (c027): If banished: Target "Dark Contract" Continuous S/T in GY/Banished up to # of "DDD" monsters you control; Place them face-up on field.
-        if ((store.turnEffectUsage['c027_banished'] || 0) >= 1) {
-            return;
-        }
-
-        const dddCount = [...store.monsterZones, ...store.extraMonsterZones]
-            .filter((id): id is string => id !== null && (store.cards[id].name.includes('DDD') || !!store.cards[id].nameJa?.includes('DDD'))).length;
-
-        if (dddCount === 0) {
-            store.addLog(formatLog('log_alfred_no_ddd'));
-            return;
-        }
-
-        // Find Dark Contract Continuous S/T in GY or Banished
-        const contractCandidates = [...store.graveyard, ...store.banished].filter(id => {
-            const card = store.cards[id];
-            return (card.name.includes('Dark Contract') || card.nameJa?.includes('契約書')) &&
-                (card.subType?.includes('CONTINUOUS') || card.type === 'TRAP');
-        });
-
-        if (contractCandidates.length === 0) {
-            return;
-        }
-
-        store.startEffectSelection(
-            formatLog('prompt_activate_effect', { name: getCardName(store.cards[alfredId], store.language) }),
-            [{ label: formatLog('ui_yes'), value: 'yes' }, { label: formatLog('ui_no'), value: 'no' }],
-            (choice) => {
-                if (choice === 'yes') {
-                    useGameStore.getState().addTurnEffectUsage('c027_banished', alfredId);
-                    const selectedIds: string[] = [];
-                    let finished = false;
-
-                    const finishAlfredEffect = (ids: string[]) => {
-                        if (finished) return;
-                        finished = true;
-                        if (ids.length > 0) {
-                            const currentStore = useGameStore.getState();
-                            const sep = currentStore.language === 'ja' ? '、' : ', ';
-                            const names = ids.map(id => getCardName(currentStore.cards[id], currentStore.language)).join(sep);
-                            currentStore.addLog(formatLog('log_alfred_placed_multiple', { cards: names }));
-                            currentStore.pushHistory(true);
-                        }
-                    };
-
-                    const placeNextContract = () => {
-                        if (selectedIds.length >= dddCount) {
-                            finishAlfredEffect(selectedIds);
-                            return;
-                        }
-
-                        const s = useGameStore.getState();
-                        const remaining = [...s.graveyard, ...s.banished].filter(id => {
-                            if (selectedIds.includes(id)) return false;
-                            const card = s.cards[id];
-                            return (card.name.includes('Dark Contract') || card.nameJa?.includes('契約書')) &&
-                                (card.subType?.includes('CONTINUOUS') || card.type === 'TRAP');
-                        });
-
-                        if (remaining.length === 0) {
-                            finishAlfredEffect(selectedIds);
-                            return;
-                        }
-
-                        s.startEffectSelection(
-                            formatLog('prompt_select_card'),
-                            [
-                                ...remaining.map(id => ({ label: getCardName(s.cards[id], s.language), value: id, imageUrl: s.cards[id].imageUrl })),
-                                { label: formatLog('ui_done'), value: 'done' }
-                            ],
-                            (selected) => {
-                                if (selected === 'done') {
-                                    finishAlfredEffect(selectedIds);
-                                    return;
-                                }
-
-                                // Find empty S/T zone (prefer center 3 zones, fallback to any empty S/T zone)
-                                const s2 = useGameStore.getState();
-                                let emptySTIdx = s2.spellTrapZones.findIndex((v, i) => v === null && i !== 0 && i !== 4);
-                                if (emptySTIdx === -1) {
-                                    emptySTIdx = s2.spellTrapZones.findIndex((v) => v === null);
-                                }
-
-                                if (emptySTIdx !== -1) {
-                                    s2.moveCard(selected, 'SPELL_TRAP_ZONE', emptySTIdx, undefined, true, false, undefined, true, true);
-                                    selectedIds.push(selected);
-                                    placeNextContract();
-                                } else {
-                                    s2.addLog(formatLog('log_alfred_no_zone'));
-                                    finishAlfredEffect(selectedIds);
-                                }
-                            },
-                            false,
-                            undefined,
-                            () => finishAlfredEffect(selectedIds)
-                        );
-                    };
-
-                    placeNextContract();
+                    finalStore.clearSelectedCards();
+                } finally {
+                    useGameStore.setState({ isBatching: false, isHistoryBatching: false, isMaterialMove: false });
+                    const sAfter = useGameStore.getState();
+                    sAfter.pushHistory(true);
+                    sAfter.processPendingEffects();
+                    sAfter.processUiQueue();
                 }
             }
         );
