@@ -17,7 +17,7 @@ export function EffectSelectionModal() {
     if (!isChoosingEffect) return null;
 
     const hasImages = effectOptions.some(opt => opt.imageUrl);
-    const hasExplicitCancelOption = effectOptions.some(opt => opt.value === 'no' || opt.value === 'cancel' || opt.value === 'DONE');
+    const hasExplicitCancelOption = effectOptions.some(opt => opt.value === 'no' || opt.value === 'cancel' || opt.value === 'DONE' || opt.value === 'done');
 
     if (isMinimized) {
         // Floating Mini Bar/Badge on the bottom-right corner (placed higher than search bar)

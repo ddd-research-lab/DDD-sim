@@ -728,9 +728,12 @@ export function ExtraDeckModal({ isOpen, onClose }: ExtraDeckModalProps) {
     const triggerAlfredBanishEffect = (alfredId: string) => {
         const store = useGameStore.getState();
         // Alfred (c027): If banished: Target "Dark Contract" Continuous S/T in GY/Banished up to # of "DDD" monsters you control; Place them face-up on field.
+        if ((store.turnEffectUsage['c027_banished'] || 0) >= 1) {
+            return;
+        }
 
         const dddCount = [...store.monsterZones, ...store.extraMonsterZones]
-            .filter((id): id is string => id !== null && store.cards[id].name.includes('DDD')).length;
+            .filter((id): id is string => id !== null && (store.cards[id].name.includes('DDD') || !!store.cards[id].nameJa?.includes('DDD'))).length;
 
         if (dddCount === 0) {
             store.addLog(formatLog('log_alfred_no_ddd'));
@@ -740,7 +743,7 @@ export function ExtraDeckModal({ isOpen, onClose }: ExtraDeckModalProps) {
         // Find Dark Contract Continuous S/T in GY or Banished
         const contractCandidates = [...store.graveyard, ...store.banished].filter(id => {
             const card = store.cards[id];
-            return (card.name.includes('Dark Contract') || card.name.includes('契約書')) &&
+            return (card.name.includes('Dark Contract') || card.nameJa?.includes('契約書')) &&
                 (card.subType?.includes('CONTINUOUS') || card.type === 'TRAP');
         });
 
@@ -753,7 +756,22 @@ export function ExtraDeckModal({ isOpen, onClose }: ExtraDeckModalProps) {
             [{ label: formatLog('ui_yes'), value: 'yes' }, { label: formatLog('ui_no'), value: 'no' }],
             (choice) => {
                 if (choice === 'yes') {
+                    useGameStore.getState().addTurnEffectUsage('c027_banished', alfredId);
                     const selectedIds: string[] = [];
+                    let finished = false;
+
+                    const finishAlfredEffect = (ids: string[]) => {
+                        if (finished) return;
+                        finished = true;
+                        if (ids.length > 0) {
+                            const currentStore = useGameStore.getState();
+                            const sep = currentStore.language === 'ja' ? '、' : ', ';
+                            const names = ids.map(id => getCardName(currentStore.cards[id], currentStore.language)).join(sep);
+                            currentStore.addLog(formatLog('log_alfred_placed_multiple', { cards: names }));
+                            currentStore.pushHistory(true);
+                        }
+                    };
+
                     const placeNextContract = () => {
                         if (selectedIds.length >= dddCount) {
                             finishAlfredEffect(selectedIds);
@@ -764,7 +782,7 @@ export function ExtraDeckModal({ isOpen, onClose }: ExtraDeckModalProps) {
                         const remaining = [...s.graveyard, ...s.banished].filter(id => {
                             if (selectedIds.includes(id)) return false;
                             const card = s.cards[id];
-                            return (card.name.includes('Dark Contract') || card.name.includes('契約書')) &&
+                            return (card.name.includes('Dark Contract') || card.nameJa?.includes('契約書')) &&
                                 (card.subType?.includes('CONTINUOUS') || card.type === 'TRAP');
                         });
 
@@ -785,28 +803,26 @@ export function ExtraDeckModal({ isOpen, onClose }: ExtraDeckModalProps) {
                                     return;
                                 }
 
-                                // Find empty S/T zone
+                                // Find empty S/T zone (prefer center 3 zones, fallback to any empty S/T zone)
                                 const s2 = useGameStore.getState();
-                                const emptySTIdx = s2.spellTrapZones.findIndex((v, i) => v === null && i !== 0 && i !== 4);
+                                let emptySTIdx = s2.spellTrapZones.findIndex((v, i) => v === null && i !== 0 && i !== 4);
+                                if (emptySTIdx === -1) {
+                                    emptySTIdx = s2.spellTrapZones.findIndex((v) => v === null);
+                                }
 
                                 if (emptySTIdx !== -1) {
-                                    s2.moveCard(selected, 'SPELL_TRAP_ZONE', emptySTIdx, undefined, true, false, undefined, true);
+                                    s2.moveCard(selected, 'SPELL_TRAP_ZONE', emptySTIdx, undefined, true, false, undefined, true, true);
                                     selectedIds.push(selected);
                                     placeNextContract();
                                 } else {
                                     s2.addLog(formatLog('log_alfred_no_zone'));
                                     finishAlfredEffect(selectedIds);
                                 }
-                            }
+                            },
+                            false,
+                            undefined,
+                            () => finishAlfredEffect(selectedIds)
                         );
-                    };
-
-                    const finishAlfredEffect = (ids: string[]) => {
-                        if (ids.length > 0) {
-                            const currentStore = useGameStore.getState();
-                            const names = ids.map(id => getCardName(currentStore.cards[id], currentStore.language)).join('&');
-                            currentStore.addLog(formatLog('log_alfred_placed_multiple', { cards: names }));
-                        }
                     };
 
                     placeNextContract();

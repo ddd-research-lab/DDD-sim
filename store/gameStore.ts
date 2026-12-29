@@ -2451,6 +2451,11 @@ export const EFFECT_LOGIC: { [cardId: string]: (store: any, selfId: string, from
         if (store.monsterZones.includes(selfId) || store.extraMonsterZones.includes(selfId)) {
             if (fromLocation) return; // Prevent Auto-Trigger on Summon
 
+            if ((store.turnEffectUsage['c027_fusion'] || 0) >= 1) {
+                store.addLog(formatLog('log_hopt_used', { card: getCardName(store.cards[selfId], store.language) }));
+                return;
+            }
+
             const getAlfredCandidates = (s: GameState) => {
                 const rawPool = [
                     ...s.monsterZones.filter((id: string | null): id is string => id !== null && !s.cardFlags[id]?.includes('isHarmoniaPlaced')),
@@ -2510,7 +2515,7 @@ export const EFFECT_LOGIC: { [cardId: string]: (store: any, selfId: string, from
                 [{ label: formatLog('ui_yes'), value: 'yes' }, { label: formatLog('ui_no'), value: 'no' }],
                 (choice: string, isNegated?: boolean) => {
                     const s = useGameStore.getState();
-                    if (choice === 'yes' && isNegated) { s.addTurnEffectUsage('c027'); return; }
+                    if (choice === 'yes' && isNegated) { s.addTurnEffectUsage('c027_fusion', selfId); return; }
                     if (isNegated) return;
                     if (choice === 'yes') {
                         const fusionOptions = buildAlfredFusionOptions(s);
@@ -2624,7 +2629,7 @@ export const EFFECT_LOGIC: { [cardId: string]: (store: any, selfId: string, from
                                                     (zoneType: ZoneType, zoneIndex: number) => {
                                                         const sFinal = useGameStore.getState();
                                                         sFinal.moveCard(fusionId, zoneType, zoneIndex, 'EXTRA_DECK', false, true, matsString);
-                                                        sFinal.addTurnEffectUsage('c027');
+                                                        sFinal.addTurnEffectUsage('c027_fusion', selfId);
                                                         useGameStore.getState().pushHistory(true);
                                                     }
                                                 );
@@ -2646,6 +2651,13 @@ export const EFFECT_LOGIC: { [cardId: string]: (store: any, selfId: string, from
         }
 
         if (store.banished.includes(selfId)) {
+            if ((store.turnEffectUsage['c027_banished'] || 0) >= 1) {
+                if (!fromLocation) {
+                    store.addLog(formatLog('log_hopt_used', { card: getCardName(store.cards[selfId], store.language) }));
+                }
+                return;
+            }
+
             store.startEffectSelection(
                 formatLog('prompt_alfred_recover_contract'),
                 [{ label: formatLog('ui_yes'), value: 'yes' }, { label: formatLog('ui_no'), value: 'no' }],
@@ -2666,18 +2678,26 @@ export const EFFECT_LOGIC: { [cardId: string]: (store: any, selfId: string, from
                             return;
                         }
 
+                        let finished = false;
+                        const finishAlfredEffect = (selectedCards: string[]) => {
+                            if (finished) return;
+                            finished = true;
+                            if (selectedCards.length > 0) {
+                                const finalState = useGameStore.getState();
+                                const sep = finalState.language === 'ja' ? '、' : ', ';
+                                const names = selectedCards.map(id => getCardName(finalState.cards[id], finalState.language)).join(sep);
+                                finalState.addLog(formatLog('log_alfred_placed_multiple', { cards: names }));
+                                finalState.pushHistory(true);
+                            }
+                        };
+
                         const executeSelection = (remainingCount: number, selectedCards: string[]) => {
                             const currentStore = useGameStore.getState();
                             const emptySTZones = currentStore.spellTrapZones.map((v, i) => v === null ? i : -1).filter(i => i !== -1);
 
                             // 終了条件
                             if (remainingCount <= 0 || emptySTZones.length === 0) {
-                                if (selectedCards.length > 0) {
-                                    const finalState = useGameStore.getState();
-                                    const names = selectedCards.map(id => getCardName(finalState.cards[id], finalState.language)).join('&');
-                                    finalState.addLog(formatLog('log_alfred_placed_multiple', { cards: names }));
-                                    finalState.pushHistory(true);
-                                }
+                                finishAlfredEffect(selectedCards);
                                 return;
                             }
 
@@ -2685,12 +2705,7 @@ export const EFFECT_LOGIC: { [cardId: string]: (store: any, selfId: string, from
                                 .filter(id => !selectedCards.includes(id) && (currentStore.cards[id].name.includes('Dark Contract') || currentStore.cards[id].nameJa?.includes('契約書')));
 
                             if (candidates.length === 0) {
-                                if (selectedCards.length > 0) {
-                                    const finalState = useGameStore.getState();
-                                    const names = selectedCards.map(id => getCardName(finalState.cards[id], finalState.language)).join('&');
-                                    finalState.addLog(formatLog('log_alfred_placed_multiple', { cards: names }));
-                                    finalState.pushHistory(true);
-                                }
+                                finishAlfredEffect(selectedCards);
                                 return;
                             }
 
@@ -2705,19 +2720,21 @@ export const EFFECT_LOGIC: { [cardId: string]: (store: any, selfId: string, from
                                         (t: string, i: number) => t === 'SPELL_TRAP_ZONE' && stZones.includes(i),
                                         (t: ZoneType, i: number) => {
                                             const finalState = useGameStore.getState();
-                                            // ログ出力を抑制して移動
-                                            finalState.moveCard(targetId, t, i, undefined, true, false, undefined, true);
+                                            // ログ出力と履歴保存を抑制して移動（完了時にまとめて記録）
+                                            finalState.moveCard(targetId, t, i, undefined, true, false, undefined, true, true);
                                             executeSelection(remainingCount - 1, [...selectedCards, targetId]);
-                                        }
+                                        },
+                                        () => finishAlfredEffect(selectedCards)
                                     );
                                 },
                                 formatLog('prompt_select_card'),
-                                candidates
+                                candidates,
+                                () => finishAlfredEffect(selectedCards)
                             );
                         };
 
+                        store.addTurnEffectUsage('c027_banished', selfId);
                         executeSelection(dddCount, []);
-                        store.addTurnEffectUsage('c027', selfId);
                     }
                 },
                 false,
@@ -3458,6 +3475,7 @@ interface GameStore extends GameState {
         isOpen: boolean;
         filter: ((card: Card) => boolean) | null;
         onSelect: ((cardId: string) => void) | null;
+        onCancel?: (() => void) | null;
         prompt?: string;
         source?: string[];
     };
@@ -3472,6 +3490,7 @@ interface GameStore extends GameState {
         title: string;
         options: { label: string; value: string; imageUrl?: string; disabled?: boolean; count?: number }[];
         onSelect: ((value: string) => void) | null;
+        onCancel?: (() => void) | null;
     };
 
     // Targeting State
@@ -3495,6 +3514,7 @@ interface GameStore extends GameState {
         title: string;
         filter: ((type: ZoneType, index: number) => boolean) | null;
         onSelect: ((type: ZoneType, index: number) => void) | null;
+        onCancel?: (() => void) | null;
     };
 
     targetingMode: 'normal' | 'red';
@@ -3513,7 +3533,7 @@ interface GameStore extends GameState {
     changeLP: (amount: number) => void;
     addLog: (message: string) => void;
     setDragState: (isDragging: boolean, id: string | null) => void;
-    startSearch: (filter: (card: Card) => boolean, onSelect: (cardId: string) => void, prompt?: string, sourceList?: string[]) => void;
+    startSearch: (filter: (card: Card) => boolean, onSelect: (cardId: string) => void, prompt?: string, sourceList?: string[], onCancel?: () => void) => void;
     resolveSearch: (cardId: string) => void;
     cancelSearch: () => void;
     cancelTargeting: () => void;
@@ -3531,14 +3551,14 @@ interface GameStore extends GameState {
     resolveXyzSummon: (xyzCardId: string, materialIds: string[], toZoneType: ZoneType, toZoneIndex: number) => void;
     resolveLinkSummon: (linkCardId: string, materialIds: string[], toZoneType: ZoneType, toZoneIndex: number) => void;
     
-    startEffectSelection: (prompt: string, options: { label: string, value: string, disabled?: boolean, imageUrl?: string, count?: number }[], onChoice: (val: string, isNegated?: boolean) => void, canAshBlossom?: boolean, activatorId?: string) => void;
+    startEffectSelection: (prompt: string, options: { label: string, value: string, disabled?: boolean, imageUrl?: string, count?: number }[], onChoice: (val: string, isNegated?: boolean) => void, canAshBlossom?: boolean, activatorId?: string, onCancel?: () => void) => void;
     resolveEffectSelection: (val: string) => void;
 
     startTargeting: (filter: (card: Card) => boolean, onSelect: (cardId: string) => void, mode?: 'normal' | 'red') => void;
     resolveTarget: (cardId: string) => void;
     resolveTrigger: (cardId: string) => void;
 
-    startZoneSelection: (prompt: string, filter: (type: ZoneType, index: number) => boolean, onSelect: (type: ZoneType, index: number) => void) => void;
+    startZoneSelection: (prompt: string, filter: (type: ZoneType, index: number) => boolean, onSelect: (type: ZoneType, index: number) => void, onCancel?: () => void) => void;
     resolveZoneSelection: (type: ZoneType, index: number) => void;
 
     // New features
@@ -5505,7 +5525,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
             const movedCardDef = s.cards[cardId];
             if (movedCardDef && EFFECT_LOGIC[movedCardDef.cardId]) {
                 const cid = movedCardDef.cardId;
-                const hoptExempt = ['c021', 'c012', 'c009']; // Tell, Count Surveyor, and Copernicus manage own HOPT
+                const hoptExempt = ['c021', 'c012', 'c009', 'c027']; // Tell, Count Surveyor, Copernicus, and Alfred manage own HOPT
                 const usage = s.turnEffectUsage[cid] || 0;
 
                 // Recalculate isUsedAsMaterial for scope access
@@ -5584,7 +5604,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
 
     setDragState: (isDragging, id) => set({ isDragging, activeDragId: id }),
 
-    startSearch: (filter, onSelect, prompt, sourceList) => {
+    startSearch: (filter, onSelect, prompt, sourceList, onCancel) => {
         set({ isEffectActivated: true });
 
         const execute = () => {
@@ -5593,10 +5613,11 @@ export const useGameStore = create<GameStore>((set, get) => ({
                     isOpen: true,
                     filter: filter,
                     onSelect: (id) => {
-                        useGameStore.setState({ searchState: { isOpen: false, filter: null, onSelect: null, prompt: undefined, source: undefined } });
+                        useGameStore.setState({ searchState: { isOpen: false, filter: null, onSelect: null, onCancel: null, prompt: undefined, source: undefined } });
                         onSelect(id);
                         get().processUiQueue();
                     },
+                    onCancel: onCancel || null,
                     prompt: prompt || formatLog('ui_search_deck'),
                     source: sourceList
                 }
@@ -5621,8 +5642,10 @@ export const useGameStore = create<GameStore>((set, get) => ({
     },
 
     cancelSearch: () => {
+        const onCancel = get().searchState.onCancel;
         get().clearSelectedCards();
-        set({ searchState: { isOpen: false, filter: null, onSelect: null, prompt: undefined, source: undefined } });
+        set({ searchState: { isOpen: false, filter: null, onSelect: null, onCancel: null, prompt: undefined, source: undefined } });
+        if (onCancel) onCancel();
         get().processUiQueue();
     },
 
@@ -6542,7 +6565,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         }
     },
 
-    startEffectSelection: (title: string, options: { label: string, value: string, disabled?: boolean, imageUrl?: string, count?: number }[], onSelect: (choice: string, isNegated?: boolean) => void, canAshBlossom = false, activatorId?: string) => {
+    startEffectSelection: (title: string, options: { label: string, value: string, disabled?: boolean, imageUrl?: string, count?: number }[], onSelect: (choice: string, isNegated?: boolean) => void, canAshBlossom = false, activatorId?: string, onCancel?: () => void) => {
         set({ isEffectActivated: true });
         const execute = () => {
             const currentOptions = [...options];
@@ -6602,13 +6625,14 @@ export const useGameStore = create<GameStore>((set, get) => ({
                     isOpen: true,
                     title,
                     options: currentOptions,
+                    onCancel: onCancel || null,
                     onSelect: (val) => {
                         if (val === 'no' || val === 'cancel') {
                             useGameStore.setState({ activeEffectCardId: null });
                         } else if (activatorId) {
                             useGameStore.setState({ activeEffectCardId: activatorId });
                         }
-                        useGameStore.setState({ effectSelectionState: { isOpen: false, title: '', options: [], onSelect: null } });
+                        useGameStore.setState({ effectSelectionState: { isOpen: false, title: '', options: [], onSelect: null, onCancel: null } });
                         const performZeusCheck = (resolveEffect: () => void, negateEffect: () => void, targetNameJa: string, targetNameEn: string) => {
                             const s2 = get();
                             const hasZeusRagnarok = [...s2.monsterZones, ...s2.extraMonsterZones].some(
@@ -6958,7 +6982,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
         }
     },
 
-    startZoneSelection: (prompt, filter, onSelect) => {
+    startZoneSelection: (prompt, filter, onSelect, onCancel) => {
         set({ isEffectActivated: true });
         const execute = () => {
             useGameStore.setState({
@@ -6966,8 +6990,9 @@ export const useGameStore = create<GameStore>((set, get) => ({
                     isOpen: true,
                     title: prompt || formatLog('ui_select_zone'),
                     filter: filter,
+                    onCancel: onCancel || null,
                     onSelect: (type, index) => {
-                        useGameStore.setState({ zoneSelectionState: { isOpen: false, title: '', filter: null, onSelect: null } });
+                        useGameStore.setState({ zoneSelectionState: { isOpen: false, title: '', filter: null, onSelect: null, onCancel: null } });
                         onSelect(type, index);
                         get().processUiQueue();
                     }
@@ -7004,21 +7029,25 @@ export const useGameStore = create<GameStore>((set, get) => ({
     },
 
     cancelZoneSelection: () => {
+        const onCancel = get().zoneSelectionState.onCancel;
         get().clearSelectedCards();
         set({
-            zoneSelectionState: { isOpen: false, title: '', filter: null, onSelect: null },
+            zoneSelectionState: { isOpen: false, title: '', filter: null, onSelect: null, onCancel: null },
             isHistoryBatching: false,
             isBatching: false
         });
+        if (onCancel) onCancel();
         get().processUiQueue();
     },
 
     cancelEffectSelection: () => {
+        const onCancel = get().effectSelectionState.onCancel;
         set({
-            effectSelectionState: { isOpen: false, title: '', options: [], onSelect: null },
+            effectSelectionState: { isOpen: false, title: '', options: [], onSelect: null, onCancel: null },
             isHistoryBatching: false,
             isBatching: false
         });
+        if (onCancel) onCancel();
         get().processUiQueue();
     },
 
@@ -7062,7 +7091,7 @@ export const useGameStore = create<GameStore>((set, get) => ({
             // Trigger Persistence Rule: Activation of other effects does not clear pending triggers.
             if (card && EFFECT_LOGIC[card.cardId]) {
                 const cid = card.cardId;
-                const hoptExempt = ['c021', 'c014', 'c030', 'c032', 'c012', 'c010', 'c029'];
+                const hoptExempt = ['c021', 'c014', 'c030', 'c032', 'c012', 'c010', 'c029', 'c027'];
 
                 const usage = get().turnEffectUsage[cid] || 0;
                 const isNegated = isCardNegated(get(), cardId);
